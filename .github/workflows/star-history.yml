@@ -17,24 +17,33 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write
+    # This repository is a fork. Star History tracks the canonical upstream
+    # project, not each small fork independently. Publish that chart to this
+    # fork's charts branch so the README asset remains available here.
+    env:
+      STAR_HISTORY_SOURCE_REPOSITORY: JCodesMore/ai-website-cloner-template
 
     steps:
       - name: Fetch the light and dark charts
+        shell: bash
         run: |
           set -euo pipefail
           mkdir chart
-          url="https://api.star-history.com/svg?repos=${GITHUB_REPOSITORY}&type=Date"
-          curl -fsSL --retry 3 --max-time 60 -o chart/star-history.svg "$url"
-          curl -fsSL --retry 3 --max-time 60 -o chart/star-history-dark.svg "$url&theme=dark"
-          # A failed lookup still returns a chart, with an empty line and no thousands on the axis.
-          # Publish only a chart of this repo with real data; otherwise the last good one stays up.
-          repo="${GITHUB_REPOSITORY,,}"
+          source_repo="${STAR_HISTORY_SOURCE_REPOSITORY,,}"
+          url="https://api.star-history.com/svg?repos=${STAR_HISTORY_SOURCE_REPOSITORY}&type=Date"
+
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --max-time 120 \
+            -o chart/star-history.svg "$url"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --max-time 120 \
+            -o chart/star-history-dark.svg "$url&theme=dark"
+
+          # Do not publish an error page, empty chart, or a chart for another repo.
           for f in chart/*.svg; do
             head -c 100 "$f" | grep -q '^<svg' || { echo "::error::$f is not an SVG"; exit 1; }
-            grep -qi "$repo" "$f" || { echo "::error::$f does not chart $repo"; exit 1; }
+            grep -qi "$source_repo" "$f" || { echo "::error::$f does not chart $STAR_HISTORY_SOURCE_REPOSITORY"; exit 1; }
             grep -Eq '>[0-9]+K</text>' "$f" || { echo "::error::$f has no star data"; exit 1; }
           done
 
@@ -42,6 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           cd chart
           git init -q
           git add star-history.svg star-history-dark.svg
